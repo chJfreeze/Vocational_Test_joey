@@ -2,12 +2,12 @@ class CareerTest {
   constructor() {
     this.currentQuestion = 0;
     this.answers = {};
-    this.dimensionScores = {
-      R: 0, I: 0, A: 0, S: 0, E: 0, C: 0
-    };
-    this.dimensionCounts = {
-      R: 0, I: 0, A: 0, S: 0, E: 0, C: 0
-    };
+    this.dimensionScores = { R: 0, I: 0, A: 0, S: 0, E: 0, C: 0 };
+    this.dimensionCounts = { R: 0, I: 0, A: 0, S: 0, E: 0, C: 0 };
+    this.shuffledQuestions = [];
+    this.refinementQuestions = [];
+    this.selectedRefinementQuestions = [];
+    this.testPhase = 1;
     this.init();
   }
 
@@ -24,24 +24,52 @@ class CareerTest {
     document.getElementById(screenId).classList.add('active');
   }
 
+  shuffleArray(array) {
+    const shuffled = [...array];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    return shuffled;
+  }
+
   startTest() {
-    this.currentQuestion = 0;
     this.answers = {};
     this.dimensionScores = { R: 0, I: 0, A: 0, S: 0, E: 0, C: 0 };
     this.dimensionCounts = { R: 0, I: 0, A: 0, S: 0, E: 0, C: 0 };
+    this.testPhase = 1;
+
+    this.shuffledQuestions = this.shuffleArray(questions);
+    this.currentQuestion = 0;
+
     this.showScreen('test');
     this.renderQuestion();
   }
 
   renderQuestion() {
-    const question = questions[this.currentQuestion];
-    const total = questions.length;
-    const progress = ((this.currentQuestion + 1) / total) * 100;
+    let question, total, progress;
+
+    if (this.testPhase === 1) {
+      question = this.shuffledQuestions[this.currentQuestion];
+      total = this.shuffledQuestions.length;
+      progress = ((this.currentQuestion + 1) / total) * 100;
+      document.getElementById('phase2Hint').style.display = 'none';
+    } else {
+      question = this.selectedRefinementQuestions[this.currentQuestion];
+      total = this.selectedRefinementQuestions.length;
+      progress = ((this.currentQuestion + 1) / total) * 100;
+      document.getElementById('phase2Hint').style.display = 'block';
+    }
 
     document.getElementById('progressFill').style.width = `${progress}%`;
     document.getElementById('questionCount').textContent = `${this.currentQuestion + 1}/${total}`;
     document.getElementById('questionDimension').textContent = dimensionNames[question.dimension].name;
+
+    const phaseText = this.testPhase === 1 ? '' : '细化测试';
     document.getElementById('questionNumber').textContent = `第 ${this.currentQuestion + 1} 题`;
+    if (this.testPhase === 2) {
+      document.getElementById('questionNumber').innerHTML = `第 ${this.currentQuestion + 1} 题 <span style="color: #F472B6; font-size: 12px;">（细化）</span>`;
+    }
     document.getElementById('questionText').textContent = question.question;
 
     const optionsContainer = document.getElementById('optionsContainer');
@@ -61,7 +89,12 @@ class CareerTest {
   }
 
   selectOption(index, score, dimension) {
-    this.answers[this.currentQuestion] = { dimension, score };
+    const currentTotal = this.testPhase === 1 ? this.shuffledQuestions.length : this.selectedRefinementQuestions.length;
+    const answerKey = this.testPhase === 1
+      ? `phase1_${this.currentQuestion}`
+      : `phase2_${this.currentQuestion}`;
+
+    this.answers[answerKey] = { dimension, score };
     this.dimensionScores[dimension] += score;
     this.dimensionCounts[dimension]++;
 
@@ -71,16 +104,60 @@ class CareerTest {
     });
 
     setTimeout(() => {
-      if (this.currentQuestion < questions.length - 1) {
+      if (this.currentQuestion < currentTotal - 1) {
         this.currentQuestion++;
         this.renderQuestion();
+      } else if (this.testPhase === 1) {
+        this.startPhase2();
       } else {
         this.showResults();
       }
     }, 300);
   }
 
-  calculateResults() {
+  startPhase2() {
+    const avgScores = this.calculateAvgScores();
+
+    const sortedDimensions = Object.entries(avgScores)
+      .sort((a, b) => b[1] - a[1])
+      .map(item => item[0]);
+
+    const primary = sortedDimensions[0];
+    const secondary = sortedDimensions[1];
+
+    const primaryQuals = refinementQuestions.filter(q => q.dimension === primary);
+    const secondaryQuals = refinementQuestions.filter(q => q.dimension === secondary);
+
+    let pool = [];
+
+    if (primaryQuals.length >= 3) {
+      pool.push(...this.shuffleArray(primaryQuals).slice(0, 3));
+    } else {
+      pool.push(...primaryQuals);
+    }
+
+    if (secondaryQuals.length >= 2) {
+      pool.push(...this.shuffleArray(secondaryQuals).slice(0, 2));
+    } else {
+      pool.push(...secondaryQuals);
+    }
+
+    if (pool.length < 5) {
+      const otherQuals = refinementQuestions.filter(
+        q => q.dimension !== primary && q.dimension !== secondary
+      );
+      pool.push(...this.shuffleArray(otherQuals).slice(0, 5 - pool.length));
+    }
+
+    this.selectedRefinementQuestions = this.shuffleArray(pool).slice(0, 5);
+    this.currentQuestion = 0;
+    this.testPhase = 2;
+
+    this.showScreen('test');
+    this.renderQuestion();
+  }
+
+  calculateAvgScores() {
     const avgScores = {};
     for (const dim in this.dimensionScores) {
       if (this.dimensionCounts[dim] > 0) {
@@ -89,6 +166,11 @@ class CareerTest {
         avgScores[dim] = 0;
       }
     }
+    return avgScores;
+  }
+
+  calculateResults() {
+    const avgScores = this.calculateAvgScores();
 
     const sortedDimensions = Object.entries(avgScores)
       .sort((a, b) => b[1] - a[1])
@@ -97,6 +179,7 @@ class CareerTest {
     return {
       primary: sortedDimensions[0],
       secondary: sortedDimensions[1],
+      tertiary: sortedDimensions[2],
       scores: avgScores
     };
   }
@@ -106,7 +189,13 @@ class CareerTest {
     if (careerData[combo]) {
       return careerData[combo];
     }
-    return careerData[primary] || [];
+
+    const reverseCombo = secondary + primary;
+    if (careerData[reverseCombo]) {
+      return careerData[reverseCombo];
+    }
+
+    return [...careerData[primary], ...careerData[secondary]].slice(0, 4);
   }
 
   showResults() {
@@ -116,10 +205,11 @@ class CareerTest {
       const results = this.calculateResults();
       const careers = this.getRecommendedCareers(results.primary, results.secondary);
 
-      document.getElementById('resultType').textContent = `${dimensionNames[results.primary].name} + ${dimensionNames[results.secondary].name}`;
+      document.getElementById('resultType').textContent =
+        `${dimensionNames[results.primary].name} + ${dimensionNames[results.secondary].name}`;
       document.getElementById('resultTitle').textContent = `你的职业倾向类型`;
-      
-      const typeDesc = `${dimensionNames[results.primary].desc}，同时兼具${dimensionNames[results.secondary].desc.replace('喜欢', '')}的特点。`;
+
+      const typeDesc = `${dimensionNames[results.primary].desc}，同时兼具${dimensionNames[results.secondary].name}的特点。`;
       document.getElementById('resultSubtitle').textContent = typeDesc;
 
       this.renderRadarChart(results.scores);
@@ -127,13 +217,13 @@ class CareerTest {
       const careersContainer = document.getElementById('careersContainer');
       careersContainer.innerHTML = '';
 
-      careers.slice(0, 3).forEach((career, index) => {
+      careers.slice(0, 4).forEach((career, index) => {
         const careerCard = document.createElement('div');
         careerCard.className = 'career-card';
         careerCard.style.animationDelay = `${0.2 + index * 0.1}s`;
-        
+
         const traits = this.getCareerTraits(career.name);
-        
+
         careerCard.innerHTML = `
           <div class="career-header">
             <span class="career-name">${career.name}</span>
@@ -156,6 +246,7 @@ class CareerTest {
         });
       }, 100);
 
+      const tertiaryDesc = dimensionNames[results.tertiary]?.name || '常规型';
       const tipsContainer = document.getElementById('tipsContainer');
       tipsContainer.innerHTML = `
         <h4>
@@ -163,10 +254,11 @@ class CareerTest {
           职业发展建议
         </h4>
         <ul>
-          <li>寻找能够发挥你${dimensionNames[results.primary].name}特质的工作环境</li>
-          <li>注重培养与${dimensionNames[results.secondary].name}相关的技能</li>
-          <li>选择与你价值观相符的企业文化</li>
-          <li>持续学习相关领域的专业知识</li>
+          <li>你的主要职业倾向是${dimensionNames[results.primary].name}，寻找能发挥这一特质的环境</li>
+          <li>次要倾向为${dimensionNames[results.secondary].name}，可作为职业发展的补充方向</li>
+          <li>第三倾向${tertiaryDesc}特征也不可忽视，可能在某些场景下发挥作用</li>
+          <li>建议选择与你价值观相符的企业文化</li>
+          <li>持续学习相关领域的专业知识，提升竞争力</li>
         </ul>
       `;
 
@@ -188,7 +280,12 @@ class CareerTest {
       '销售': ['人际', '说服力', '目标导向'],
       '财务': ['细心', '诚信', '数字敏感'],
       '行政': ['组织', '协调', '细致'],
-      '飞行员': ['专注', '冷静', '技术']
+      '飞行员': ['专注', '冷静', '技术'],
+      '律师': ['逻辑', '沟通', '正义'],
+      '主管': ['协调', '监督', '责任'],
+      '策划': ['创意', '组织', '策略'],
+      '顾问': ['专业', '倾听', '建议'],
+      '特工': ['观察', '应变', '保密']
     };
 
     for (const key in traitMap) {
@@ -213,7 +310,6 @@ class CareerTest {
     const dimensions = ['R', 'I', 'A', 'S', 'E', 'C'];
     const angleStep = (Math.PI * 2) / 6;
 
-    // Draw background circles
     ctx.strokeStyle = '#E2E8F0';
     ctx.lineWidth = 1;
     for (let i = 1; i <= 5; i++) {
@@ -230,7 +326,6 @@ class CareerTest {
       ctx.stroke();
     }
 
-    // Draw axis lines
     for (let i = 0; i < 6; i++) {
       const angle = i * angleStep - Math.PI / 2;
       ctx.beginPath();
@@ -240,12 +335,11 @@ class CareerTest {
       ctx.stroke();
     }
 
-    // Draw labels
     ctx.font = '12px Noto Sans SC';
     ctx.fillStyle = '#64748B';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    
+
     const labels = ['现实型', '研究型', '艺术型', '社会型', '企业型', '常规型'];
     for (let i = 0; i < 6; i++) {
       const angle = i * angleStep - Math.PI / 2;
@@ -255,7 +349,6 @@ class CareerTest {
       ctx.fillText(labels[i], x, y);
     }
 
-    // Draw data polygon
     ctx.beginPath();
     for (let i = 0; i < 6; i++) {
       const dim = dimensions[i];
@@ -280,7 +373,6 @@ class CareerTest {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Draw data points
     for (let i = 0; i < 6; i++) {
       const dim = dimensions[i];
       const score = scores[dim] || 0;
@@ -289,7 +381,7 @@ class CareerTest {
       const angle = i * angleStep - Math.PI / 2;
       const x = centerX + r * Math.cos(angle);
       const y = centerY + r * Math.sin(angle);
-      
+
       ctx.beginPath();
       ctx.arc(x, y, 5, 0, Math.PI * 2);
       ctx.fillStyle = '#6366F1';
